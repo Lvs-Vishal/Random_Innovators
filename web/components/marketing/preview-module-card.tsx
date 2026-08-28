@@ -15,8 +15,8 @@ const STATUS_CLASS: Record<Module["status"], string> = {
 function thresholdNote(m: Module): string | null {
   const t = m.thresholds;
   if (!t) return null;
-  if (t.warn_below !== undefined) return `Warns below ${fmtNumber(t.warn_below)} ${m.unit ?? ""}`.trim();
-  if (t.warn_above !== undefined) return `Warns above ${fmtNumber(t.warn_above)} ${m.unit ?? ""}`.trim();
+  if (t.warning_min !== undefined) return `Warns below ${fmtNumber(t.warning_min)} ${m.unit ?? ""}`.trim();
+  if (t.warning_max !== undefined) return `Warns above ${fmtNumber(t.warning_max)} ${m.unit ?? ""}`.trim();
   return null;
 }
 

@@ -10,32 +10,32 @@
 :root {
   color-scheme: dark;
 
-  --plane: #0a0f0d;
-  --surface: #111815;
-  --surface-2: #17211c;
-  --border: rgba(190, 215, 200, 0.12);
-  --border-strong: rgba(190, 215, 200, 0.22);
+  --plane: #050508;
+  --surface: #0d0e15;
+  --surface-2: #141622;
+  --border: #1e2338;
+  --border-strong: #2a314d;
 
-  --ink: #f2efe6;
-  --ink-secondary: #a3ad9f;
-  --ink-muted: #69746c;
+  --ink: #f0f4fc;
+  --ink-secondary: #8a95b2;
+  --ink-muted: #525c7a;
 
-  --copper: #d97a3f;
-  --copper-strong: #f0925a;
-  --teal: #2bd6a4;
+  --copper: #ff0055;
+  --copper-strong: #ff2a75;
+  --teal: #00ff66;
 
-  --good: #35c26b;
-  --warning: #f0b429;
-  --critical: #e2564e;
+  --good: #00ff66;
+  --warning: #ffaa00;
+  --critical: #ff0055;
 
-  --series-1: #3987e5; /* blue */
-  --series-2: #d97a3f; /* copper */
-  --series-3: #2bd6a4; /* teal */
-  --series-4: #c98500; /* yellow */
-  --series-5: #d55181; /* magenta */
-  --series-6: #9085e9; /* violet */
-  --series-7: #e66767; /* red */
-  --series-8: #6da7ec; /* light blue */
+  --series-1: #00f0ff; /* Electric Cyan */
+  --series-2: #00ff66; /* Acid Green */
+  --series-3: #ff0055; /* Electric Magenta */
+  --series-4: #ffaa00; /* Electric Amber */
+  --series-5: #a855f7; /* Neon Purple */
+  --series-6: #3b82f6; /* Electric Blue */
+  --series-7: #ec4899; /* Hot Pink */
+  --series-8: #14b8a6; /* Bright Teal */
 
   --font-display: "Archivo", "Arial Black", sans-serif;
   --font-body: "IBM Plex Sans", system-ui, sans-serif;

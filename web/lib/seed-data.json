@@ -18,8 +18,8 @@
       "unit": "dB (rel)",
       "author": "nodeframe-core",
       "thresholds": {
-        "warn_above": 70,
-        "crit_above": 85
+        "warning_max": 70,
+        "critical_max": 85
       },
       "status": "warning",
       "latest": 71,
@@ -277,8 +277,8 @@
       "unit": "lux",
       "author": "nodeframe-core",
       "thresholds": {
-        "warn_above": 900,
-        "crit_above": 1200
+        "warning_max": 900,
+        "critical_max": 1200
       },
       "status": "good",
       "latest": 306.87,
@@ -536,8 +536,8 @@
       "unit": "\u00b0C",
       "author": "nodeframe-core",
       "thresholds": {
-        "warn_above": 29,
-        "crit_above": 33
+        "warning_max": 29,
+        "critical_max": 33
       },
       "status": "warning",
       "latest": 30.85,
@@ -795,8 +795,8 @@
       "unit": "cm",
       "author": "nodeframe-core",
       "thresholds": {
-        "warn_below": 30,
-        "crit_below": 12
+        "warning_min": 30,
+        "critical_min": 12
       },
       "status": "good",
       "latest": 109.4,
@@ -1101,8 +1101,8 @@
       "metric_key": "sound_level",
       "unit": "dB (rel)",
       "thresholds": {
-        "warn_above": 70,
-        "crit_above": 85
+        "warning_max": 70,
+        "critical_max": 85
       }
     },
     {
@@ -1116,8 +1116,8 @@
       "metric_key": "lux",
       "unit": "lux",
       "thresholds": {
-        "warn_above": 900,
-        "crit_above": 1200
+        "warning_max": 900,
+        "critical_max": 1200
       }
     },
     {
@@ -1131,8 +1131,8 @@
       "metric_key": "temperature",
       "unit": "\u00b0C",
       "thresholds": {
-        "warn_above": 29,
-        "crit_above": 33
+        "warning_max": 29,
+        "critical_max": 33
       }
     },
     {
@@ -1146,8 +1146,8 @@
       "metric_key": "distance_cm",
       "unit": "cm",
       "thresholds": {
-        "warn_below": 30,
-        "crit_below": 12
+        "warning_min": 30,
+        "critical_min": 12
       }
     },
     {
@@ -1162,8 +1162,8 @@
       "metric_key": "gas_ppm",
       "unit": "ppm",
       "thresholds": {
-        "warn_above": 400,
-        "crit_above": 650
+        "warning_max": 400,
+        "critical_max": 650
       }
     },
     {
@@ -1191,8 +1191,8 @@
       "metric_key": "vibration_g",
       "unit": "g (RMS)",
       "thresholds": {
-        "warn_above": 0.18,
-        "crit_above": 0.3
+        "warning_max": 0.18,
+        "critical_max": 0.3
       }
     },
     {
@@ -1207,8 +1207,8 @@
       "metric_key": "soil_pct",
       "unit": "%",
       "thresholds": {
-        "warn_below": 18,
-        "crit_below": 8
+        "warning_min": 18,
+        "critical_min": 8
       }
     }
   ]

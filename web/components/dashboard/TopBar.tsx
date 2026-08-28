@@ -6,105 +6,76 @@ import { StatusPill } from "./StatusPill";
 import { fmtClock, fmtDateLabel } from "./utils";
 
 export function TopBar({
-  now,
-  hubName,
+  coreName,
   firmware,
-  slotsUsed,
-  slotsTotal,
+  virtualNow,
   overallStatus,
-  reduceMotion,
   pollStatus,
   dbStatus,
 }: {
-  now: Date;
-  hubName: string;
+  coreName: string;
   firmware: string;
-  slotsUsed: number;
-  slotsTotal: number;
+  virtualNow: Date;
   overallStatus: Status;
-  reduceMotion: boolean;
   pollStatus: PollStatus;
   dbStatus: "connected" | "offline";
 }) {
   return (
-    <div className="sticky top-0 z-50 border-b border-border bg-plane/92 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-5 px-6 py-3.5">
+    <div className="sticky top-0 z-50 border-b border-border bg-plane/95 backdrop-blur-md">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-4 px-4 py-3 sm:px-6 lg:px-8">
         <Link
           href="/"
-          className="mr-2 flex items-center gap-2 text-ink-secondary transition-colors hover:text-copper-strong"
+          className="mr-1 flex items-center gap-2 font-mono text-[11px] font-bold tracking-wider text-ink-muted transition-colors hover:text-teal uppercase"
           aria-label="Back to Nodeframe site"
         >
           <BackArrowIcon />
-          <span className="font-mono text-[11px] tracking-[0.03em] uppercase">Nodeframe</span>
+          <span>Nodeframe</span>
         </Link>
-        <div className="h-6 w-px flex-none bg-border-strong" aria-hidden="true" />
 
-        <div className="mr-2 flex items-center gap-2.5">
-          <span className="flex h-[30px] w-[30px] flex-none items-center justify-center rounded-md border border-border-strong text-copper">
+        <div className="h-5 w-px flex-none bg-border" aria-hidden="true" />
+
+        <div className="flex items-center gap-2.5">
+          <span className="flex h-7 w-7 flex-none items-center justify-center rounded border border-border-strong bg-surface text-teal">
             <BrandMarkIcon />
           </span>
-          <span className="font-display text-[18px] font-black tracking-[-0.02em] text-ink">NODEFRAME</span>
+          <span className="font-display text-[16px] font-extrabold tracking-tight text-ink">NODEFRAME</span>
         </div>
-        <div className="h-6 w-px flex-none bg-border-strong" aria-hidden="true" />
 
-        <div className="flex flex-wrap items-center gap-2.5 font-mono text-[12px] text-ink-secondary">
-          <span className="font-sans text-[13px] font-semibold text-ink">{hubName}</span>
-          <span className="inline-flex items-center gap-1 rounded-full border border-border-strong px-2 py-[3px] text-[11px] tracking-[0.02em] whitespace-nowrap">
-            FW <b className="font-medium text-ink">{firmware}</b>
-          </span>
-          <span className="inline-flex items-center gap-1 rounded-full border border-border-strong px-2 py-[3px] text-[11px] tracking-[0.02em] whitespace-nowrap">
-            SLOTS{" "}
-            <b className="font-medium text-ink">
-              {slotsUsed}/{slotsTotal}
-            </b>
+        <div className="h-5 w-px flex-none bg-border" aria-hidden="true" />
+
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-ink-secondary">
+          <span className="font-sans text-[13px] font-bold text-ink">{coreName}</span>
+          <span className="inline-flex items-center gap-1 rounded border border-border bg-surface px-2 py-0.5 text-[10.5px] font-semibold text-ink-muted">
+            FW <b className="font-bold text-ink">{firmware}</b>
           </span>
         </div>
 
-        <div className="ml-auto flex flex-wrap items-center gap-3.5">
+        <div className="ml-auto flex flex-wrap items-center gap-3">
           <StatusPill status={overallStatus} label={overallStatus === "good" ? "NOMINAL" : overallStatus.toUpperCase()} />
-          <div className="flex items-center gap-2 font-mono text-[13px] tracking-[0.02em] text-ink">
-            {/* Supabase DB Connection Indicator */}
+          
+          <div className="flex items-center gap-2.5 font-mono text-[12px] text-ink">
             {dbStatus === "connected" ? (
               <span
-                title="Supabase Connected (Real-time)"
-                className="inline-flex items-center gap-1.5 rounded-full border border-teal/40 bg-teal/10 px-2 py-0.5 text-[10px] tracking-[0.05em] text-teal uppercase"
+                title="Firebase Connected (Real-time)"
+                className="inline-flex items-center gap-1.5 rounded border border-teal/40 bg-teal/10 px-2 py-0.5 text-[10px] font-bold tracking-wider text-teal uppercase"
               >
-                <span className={`h-1.5 w-1.5 rounded-full bg-teal ${reduceMotion ? "" : "animate-pulse"}`} />
-                Supabase
+                <span className="h-1.5 w-1.5 rounded-full bg-teal animate-pulse" />
+                Firebase
               </span>
             ) : (
               <span
-                title="Supabase Offline (Using local fallback or disconnected)"
-                className="inline-flex items-center gap-1.5 rounded-full border border-critical/40 bg-critical/10 px-2 py-0.5 text-[10px] tracking-[0.05em] text-critical uppercase"
+                title="Firebase Offline"
+                className="inline-flex items-center gap-1.5 rounded border border-critical/40 bg-critical/10 px-2 py-0.5 text-[10px] font-bold tracking-wider text-critical uppercase"
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-critical" />
                 Offline
               </span>
             )}
-            
-            {/* Live SWR indicator dot */}
-            {pollStatus === "live" && (
-              <span
-                title="Live — polling every 30 s"
-                className={`h-[7px] w-[7px] rounded-full bg-teal shadow-[0_0_0_3px_rgba(43,214,164,0.18)] ${
-                  reduceMotion ? "" : "animate-pulse"
-                }`}
-              />
-            )}
-            {pollStatus === "connecting" && (
-              <span
-                title="Fetching latest data…"
-                className="h-[7px] w-[7px] rounded-full bg-ink-muted animate-pulse"
-              />
-            )}
-            {pollStatus === "error" && (
-              <span
-                title="Poll failed — showing last known data"
-                className="h-[7px] w-[7px] rounded-full bg-warning"
-              />
-            )}
-            <span>{fmtClock(now)}</span>
-            <span className="text-[11px] text-ink-muted">{fmtDateLabel(now)}</span>
+
+            <div className="flex flex-col text-right">
+              <span className="font-bold tabular-nums text-ink">{fmtClock(virtualNow)}</span>
+              <span className="text-[10px] text-ink-muted">{fmtDateLabel(virtualNow)}</span>
+            </div>
           </div>
         </div>
       </div>

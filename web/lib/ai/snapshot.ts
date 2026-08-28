@@ -17,8 +17,8 @@ function minutesSinceFlagged(m: Module): number | null {
   if (m.status === "good") return null;
   const th = m.thresholds;
   const breaches = (v: number) =>
-    (th.warn_above !== undefined && v >= th.warn_above) ||
-    (th.warn_below !== undefined && v <= th.warn_below);
+    (th.warning_max !== undefined && v >= th.warning_max) ||
+    (th.warning_min !== undefined && v <= th.warning_min);
 
   // walk backward from the end to find how long it's been continuously over
   let i = m.series.length - 1;

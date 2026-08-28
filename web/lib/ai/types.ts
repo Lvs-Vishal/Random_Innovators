@@ -25,7 +25,7 @@ export interface ModuleSnapshot {
   unit: string;
   latest: number;
   status: "good" | "warning" | "critical";
-  thresholds: Partial<Record<"warn_above" | "crit_above" | "warn_below" | "crit_below", number>>;
+  thresholds: Partial<Record<"warning_max" | "critical_max" | "warning_min" | "critical_min", number>>;
   trend: "rising" | "falling" | "flat";
   minutesSinceFlagged: number | null;
   recentEvents: string[];

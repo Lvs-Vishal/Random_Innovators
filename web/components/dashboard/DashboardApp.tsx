@@ -1,5 +1,6 @@
 "use client";
 
+import { motion } from "framer-motion";
 import { useMemo, useState } from "react";
 import type { MarketplacePlugin, SeedData } from "@/lib/data";
 import { computeStats, fmtNumber, modulesInSlotOrder, seriesColorFor, uptimeLabel } from "@/lib/data";
@@ -14,7 +15,7 @@ import { TopBar } from "./TopBar";
 import { usePrefersReducedMotion } from "./usePrefersReducedMotion";
 import { buildMergedLog, overallStatus } from "./utils";
 import { db } from "@/lib/firebase";
-import { setDoc, doc, collection, deleteDoc, getDocs, query, where, writeBatch } from "firebase/firestore";
+import { setDoc, doc, collection, deleteDoc, getDocs, query, where, writeBatch, serverTimestamp, addDoc, onSnapshot, orderBy, limit } from "firebase/firestore";
 import type { LogItem, ModuleRuntime } from "./utils";
 
 // ── Virtual clock tick ──────────────────────────────────────────────────────
@@ -24,6 +25,21 @@ import type { LogItem, ModuleRuntime } from "./utils";
 import { useEffect, useRef } from "react";
 
 const CLOCK_TICK_MS = 1000;
+
+const containerVariants = {
+  hidden: { opacity: 0 },
+  show: {
+    opacity: 1,
+    transition: {
+      staggerChildren: 0.08,
+    },
+  },
+};
+
+const itemVariants = {
+  hidden: { opacity: 0, y: 12 },
+  show: { opacity: 1, y: 0, transition: { duration: 0.4, ease: "easeOut" } },
+};
 
 function initModules(data: SeedData): ModuleRuntime[] {
   return modulesInSlotOrder(data).map((def) => ({
@@ -40,14 +56,8 @@ function pad2(n: number): string {
 
 export function DashboardApp({ initialData }: { initialData: SeedData }) {
   const reduceMotion = usePrefersReducedMotion();
-
-  // ── SWR live data ──────────────────────────────────────────────────────────
-  // SWR seeds from initialData (server snapshot) and revalidates every 30 s.
-  // keepPreviousData means the UI never shows a blank/loading state between
-  // polls — zero jitter.
   const { data: liveData, pollStatus } = useLiveData(initialData);
 
-  // ── Local-only log additions (plugin installs) ─────────────────────────────
   const [localLogItems, setLocalLogItems] = useState<LogItem[]>([]);
   const [localInstalled, setLocalInstalled] = useState<MarketplacePlugin[]>([]);
   const [localUninstalled, setLocalUninstalled] = useState<Set<string>>(() => new Set());
@@ -89,10 +99,8 @@ export function DashboardApp({ initialData }: { initialData: SeedData }) {
     };
   }, [liveData, localInstalled, localUninstalled]);
 
-  // Derive modules from the optimistic virtualData
   const modules: ModuleRuntime[] = useMemo(() => initModules(virtualData), [virtualData]);
 
-  // Combined log: local items at the front, then DB events, deduped, capped.
   const logItems: LogItem[] = useMemo(() => {
     const fresh = buildMergedLog(virtualData.events, virtualData.modules);
     const freshKeys = new Set(fresh.map((i) => `${i.t}|${i.message}`));
@@ -102,13 +110,9 @@ export function DashboardApp({ initialData }: { initialData: SeedData }) {
 
   const marketplace = virtualData.marketplace;
 
-  // ── Virtual clock ─────────────────────────────────────────────────────────
-  // loadedAt/nowMs stay null through SSR and the first client render so the
-  // server and hydration renders match (no hydration mismatch).
   const [loadedAt, setLoadedAt] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState<number | null>(null);
 
-  // Use a ref to the seed timestamp so the clock doesn't drift on re-renders.
   const seedNowMs = useRef(new Date(initialData.generated_at).getTime());
 
   useEffect(() => {
@@ -126,8 +130,7 @@ export function DashboardApp({ initialData }: { initialData: SeedData }) {
   const elapsedMs = reduceMotion || loadedAt == null ? 0 : (nowMs ?? loadedAt) - loadedAt;
   const virtualNow = useMemo(() => new Date(seedNowMs.current + elapsedMs), [elapsedMs]);
 
-  // ── Stats ──────────────────────────────────────────────────────────────────
-  const stats = useMemo(() => computeStats(liveData), [liveData]);
+  const stats = useMemo(() => computeStats(virtualData), [virtualData]);
 
   const alertBreakdown = useMemo(() => {
     let warn = 0;
@@ -149,7 +152,6 @@ export function DashboardApp({ initialData }: { initialData: SeedData }) {
   const uptimeValue =
     loadedAt == null ? uptimeLabel(liveData.core.uptime_hours) : `${uptimeDays}d ${uptimeHrs}h`;
 
-  // ── Firebase Connection Status ───────────────────────────────────────────
   const [dbStatus, setDbStatus] = useState<"connected" | "offline">(db ? "connected" : "offline");
 
   useEffect(() => {
@@ -157,11 +159,100 @@ export function DashboardApp({ initialData }: { initialData: SeedData }) {
       setDbStatus("offline");
       return;
     }
-    // Firebase handles connection state transparently.
     setDbStatus("connected");
   }, []);
 
-  // ── Plugin install/uninstall handler ───────────────────────────────────────
+  // Track module statuses to generate critical events on transition
+  const prevStatuses = useRef<Record<string, "good" | "warning" | "critical">>({});
+  const modulesRef = useRef(modules);
+  useEffect(() => {
+    modulesRef.current = modules;
+    if (!db) return;
+    modules.forEach((m) => {
+      const pStatus = prevStatuses.current[m.def.id] || "good";
+      if (m.status === "critical" && pStatus !== "critical") {
+        // Transitioned to critical, write an event!
+        addDoc(collection(db, "events"), {
+          module_id: m.def.id,
+          event_type: "alert",
+          severity: "critical",
+          message: `${m.def.label} (${m.def.metric_key}) reached critical level: ${m.latest}`,
+          created_at: serverTimestamp()
+        }).catch(console.error);
+      }
+      prevStatuses.current[m.def.id] = m.status;
+    });
+  }, [modules]);
+
+  // Listener for critical events to send notifications
+  const lastNotified = useRef<Record<string, number>>({}); // Track last notification time per module_id
+  const THROTTLE_MS = 15 * 60 * 1000; // 15 minutes
+
+  useEffect(() => {
+    if (!db || loadedAt == null) return;
+
+    // We use loadedAt to only catch events that happen *after* dashboard loads
+    // But Firestore doesn't filter perfectly by client-side Date without indexing carefully.
+    // Instead, we just filter everything in the snapshot locally based on a Date obj.
+    const sessionStart = new Date(loadedAt);
+
+    const q = query(
+      collection(db, "events"),
+      orderBy("created_at", "desc"),
+      limit(50)
+    );
+
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      snapshot.docChanges().forEach((change) => {
+        if (change.type === "added") {
+          const event = change.doc.data();
+          if (event.severity !== "critical") return;
+          
+          const eventTime = event.created_at?.toDate ? event.created_at.toDate() : new Date(event.created_at || event.t);
+          
+          if (eventTime > sessionStart) {
+            const moduleId = event.module_id;
+            const now = Date.now();
+            const lastTime = lastNotified.current[moduleId] || 0;
+
+            if (now - lastTime > THROTTLE_MS) {
+              lastNotified.current[moduleId] = now;
+              
+              const mod = modulesRef.current.find(m => m.def.id === moduleId);
+              const metricKey = mod?.def.metric_key || "unknown_metric";
+              const val = mod?.latest ?? "N/A";
+              
+              let threshold = "N/A";
+              if (mod?.def.thresholds) {
+                if (mod.def.thresholds.critical_max != null && typeof val === 'number' && val >= mod.def.thresholds.critical_max) {
+                  threshold = mod.def.thresholds.critical_max.toString();
+                } else if (mod.def.thresholds.critical_min != null && typeof val === 'number' && val <= mod.def.thresholds.critical_min) {
+                  threshold = mod.def.thresholds.critical_min.toString();
+                }
+              }
+
+              // Send notification
+              fetch("/api/notify-critical", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  module_id: moduleId,
+                  metric_key: metricKey,
+                  value: val,
+                  threshold,
+                  message: event.message,
+                  timestamp: eventTime.toISOString()
+                }),
+              }).catch(console.error);
+            }
+          }
+        }
+      });
+    });
+
+    return () => unsubscribe();
+  }, [loadedAt]);
+
   function handleInstall(plugin: MarketplacePlugin) {
     setLocalUninstalled((prev) => {
       const next = new Set(prev);
@@ -180,7 +271,6 @@ export function DashboardApp({ initialData }: { initialData: SeedData }) {
       ...prev,
     ]);
 
-    // Push to database
     if (db) {
       const modId = `mod-${plugin.slug}-${Date.now()}`;
       setDoc(doc(db, "modules", modId), {
@@ -223,7 +313,6 @@ export function DashboardApp({ initialData }: { initialData: SeedData }) {
       ...prev,
     ]);
 
-    // Delete from database
     if (db) {
       const q = query(collection(db, "modules"), where("plugin_slug", "==", plugin.slug));
       getDocs(q).then((snapshot) => {
@@ -233,7 +322,6 @@ export function DashboardApp({ initialData }: { initialData: SeedData }) {
           
           snapshot.docs.forEach((d) => batch.delete(d.ref));
           
-          // Also delete associated readings
           const readingsQ = query(collection(db, "readings"), where("module_id", "in", ids));
           getDocs(readingsQ).then((readingsSnap) => {
             readingsSnap.docs.forEach((rDoc) => batch.delete(rDoc.ref));
@@ -247,64 +335,83 @@ export function DashboardApp({ initialData }: { initialData: SeedData }) {
   return (
     <div className="flex min-h-full flex-1 flex-col">
       <TopBar
-        now={virtualNow}
-        hubName={liveData.core.name}
+        virtualNow={virtualNow}
+        coreName={liveData.core.name}
         firmware={liveData.core.firmware}
-        slotsUsed={liveData.core.slots_used}
-        slotsTotal={liveData.core.slots_total}
         overallStatus={overall}
-        reduceMotion={reduceMotion}
         pollStatus={pollStatus}
         dbStatus={dbStatus}
       />
 
       <div className="mx-auto w-full max-w-[1440px] flex-1 px-6 pb-16">
         <section className="mt-9" aria-label="System summary">
-          <div className="grid grid-cols-1 gap-3.5 min-[560px]:grid-cols-2 min-[901px]:grid-cols-4">
-            <StatTile
-              label="Active modules"
-              value={fmtNumber(stats.activeModules)}
-              caption={<span>/ {stats.totalSlots}</span>}
-              icon={<ModulesIcon />}
-            />
-            <StatTile
-              label="Open alerts"
-              value={fmtNumber(alertBreakdown.total)}
-              caption={
-                alertBreakdown.total === 0 ? (
-                  <span>all modules nominal</span>
-                ) : (
-                  <>
-                    {alertBreakdown.warn > 0 && (
-                      <>
-                        <span className="inline-block h-1.5 w-1.5 rounded-full bg-warning" />
-                        <span>{alertBreakdown.warn} warning</span>
-                      </>
-                    )}
-                    {alertBreakdown.crit > 0 && (
-                      <>
-                        <span className="inline-block h-1.5 w-1.5 rounded-full bg-critical" />
-                        <span>{alertBreakdown.crit} critical</span>
-                      </>
-                    )}
-                  </>
-                )
-              }
-              icon={<AlertIcon />}
-            />
-            <StatTile
-              label="Avg sample rate"
-              value={fmtNumber(stats.avgSamplesPerHour)}
-              caption={<span>/hr per module</span>}
-              icon={<PulseIcon />}
-            />
-            <StatTile
-              label="Core uptime"
-              value={uptimeValue}
-              caption={<span>since last reboot{loadedAt != null ? ` · ${pad2(uptimeMins)}m` : ""}</span>}
-              icon={<ClockIcon />}
-            />
-          </div>
+          <motion.div 
+            // @ts-ignore
+            variants={containerVariants}
+            initial={reduceMotion ? false : "hidden"}
+            animate={reduceMotion ? false : "show"}
+            className="grid grid-cols-1 gap-3.5 min-[560px]:grid-cols-2 min-[901px]:grid-cols-4"
+          >
+            <motion.div 
+              // @ts-ignore
+              variants={itemVariants}>
+              <StatTile
+                label="Active modules"
+                value={fmtNumber(stats.activeModules)}
+                caption={<span>/ {stats.totalSlots}</span>}
+                icon={<ModulesIcon />}
+              />
+            </motion.div>
+            <motion.div 
+              // @ts-ignore
+              variants={itemVariants}>
+              <StatTile
+                label="Open alerts"
+                value={fmtNumber(alertBreakdown.total)}
+                caption={
+                  alertBreakdown.total === 0 ? (
+                    <span>all modules nominal</span>
+                  ) : (
+                    <>
+                      {alertBreakdown.warn > 0 && (
+                        <>
+                          <span className="inline-block h-1.5 w-1.5 rounded-full bg-warning" />
+                          <span>{alertBreakdown.warn} warning</span>
+                        </>
+                      )}
+                      {alertBreakdown.crit > 0 && (
+                        <>
+                          <span className="inline-block h-1.5 w-1.5 rounded-full bg-critical" />
+                          <span>{alertBreakdown.crit} critical</span>
+                        </>
+                      )}
+                    </>
+                  )
+                }
+                icon={<AlertIcon />}
+              />
+            </motion.div>
+            <motion.div 
+              // @ts-ignore
+              variants={itemVariants}>
+              <StatTile
+                label="Avg sample rate"
+                value={fmtNumber(stats.avgSamplesPerHour)}
+                caption={<span>/hr per module</span>}
+                icon={<PulseIcon />}
+              />
+            </motion.div>
+            <motion.div 
+              // @ts-ignore
+              variants={itemVariants}>
+              <StatTile
+                label="Core uptime"
+                value={uptimeValue}
+                caption={<span>since last reboot{loadedAt != null ? ` · ${pad2(uptimeMins)}m` : ""}</span>}
+                icon={<ClockIcon />}
+              />
+            </motion.div>
+          </motion.div>
         </section>
 
         <section className="mt-9" aria-labelledby="modules-heading">
@@ -316,11 +423,22 @@ export function DashboardApp({ initialData }: { initialData: SeedData }) {
               Slots A1&ndash;A4 &middot; B1&ndash;B3 &middot; C1 &mdash; one shared I2C / analog / digital bus per slot
             </div>
           </div>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(330px,1fr))] gap-3.5">
+          <motion.div 
+            // @ts-ignore
+            variants={containerVariants}
+            initial={reduceMotion ? false : "hidden"}
+            animate={reduceMotion ? false : "show"}
+            className="grid grid-cols-[repeat(auto-fit,minmax(330px,1fr))] gap-3.5"
+          >
             {modules.map((m) => (
-              <ModuleCard key={m.def.id} runtime={m} color={seriesColorFor(m.def.slug)} now={virtualNow} />
+              <motion.div 
+                key={m.def.id} 
+                // @ts-ignore
+                variants={itemVariants}>
+                <ModuleCard runtime={m} color={seriesColorFor(m.def.slug)} now={virtualNow} />
+              </motion.div>
             ))}
-          </div>
+          </motion.div>
         </section>
 
         <AIInsights modules={modules} />

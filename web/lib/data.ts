@@ -8,8 +8,8 @@
 import raw from "./seed-data.json";
 import { collection, getDocs, query, orderBy, limit } from "firebase/firestore";
 import { db } from "./firebase";
-
-export type ThresholdKey = "warn_above" | "crit_above" | "warn_below" | "crit_below";
+import { computeStatus } from "@/components/dashboard/utils";
+export type ThresholdKey = "warning_max" | "critical_max" | "warning_min" | "critical_min";
 export type Status = "good" | "warning" | "critical";
 
 export interface SeriesPoint {
@@ -28,7 +28,7 @@ export interface Module {
   author: string;
   status: Status;
   latest: number;
-  thresholds: Partial<Record<ThresholdKey, number>>;
+  thresholds: Partial<Record<ThresholdKey, number>> & { enabled?: boolean };
   series: SeriesPoint[];
   connected_at: string;
 }
@@ -78,17 +78,19 @@ export async function fetchLiveSeedData(): Promise<SeedData> {
   }
   
   try {
-    const [pluginsSnap, modulesSnap, readingsSnap, eventsSnap] = await Promise.all([
+    const [pluginsSnap, modulesSnap, readingsSnap, eventsSnap, thresholdsSnap] = await Promise.all([
       getDocs(collection(db, "plugins")),
       getDocs(collection(db, "modules")),
       getDocs(query(collection(db, "readings"), orderBy("recorded_at", "desc"), limit(500))),
       getDocs(query(collection(db, "events"), orderBy("created_at", "desc"), limit(100))),
+      getDocs(collection(db, "module_thresholds")).catch(() => ({ docs: [] })),
     ]);
 
     const plugins = pluginsSnap.docs.map(d => d.data());
     const modulesData = modulesSnap.docs.map(d => d.data());
     const readings = readingsSnap.docs.map(d => d.data());
     const events = eventsSnap.docs.map(d => d.data());
+    const thresholdsData = thresholdsSnap.docs.map(d => ({ id: d.id, ...(d.data() as any) }));
 
     const marketplace: MarketplacePlugin[] = plugins.map((p: any) => ({
       slug: p.slug,
@@ -102,10 +104,10 @@ export async function fetchLiveSeedData(): Promise<SeedData> {
       metric_key: p.metric_key,
       unit: p.unit,
       thresholds: {
-        warn_above: p.warn_above,
-        crit_above: p.crit_above,
-        warn_below: p.warn_below,
-        crit_below: p.crit_below,
+        warning_max: p.warning_max,
+        critical_max: p.critical_max,
+        warning_min: p.warning_min,
+        critical_min: p.critical_min,
       },
     }));
 
@@ -146,23 +148,41 @@ export async function fetchLiveSeedData(): Promise<SeedData> {
             }))
           : seedMod?.series ?? [];
 
+      const actualMetricKey = (modReadings.length > 0 ? modReadings[modReadings.length - 1].metric_key : p?.metric_key) || seedMod?.metric_key || "";
+      const fsThreshold = thresholdsData.find((t: any) => t.module_id === m.id && t.metric_key === actualMetricKey);
+      let thresholds;
+      if (fsThreshold) {
+        thresholds = {
+          warning_max: fsThreshold.warning_max,
+          critical_max: fsThreshold.critical_max,
+          warning_min: fsThreshold.warning_min,
+          critical_min: fsThreshold.critical_min,
+          enabled: fsThreshold.enabled ?? true,
+        };
+      } else {
+        thresholds = {
+          warning_max: p?.warning_max ?? seedMod?.thresholds?.warning_max,
+          critical_max: p?.critical_max ?? seedMod?.thresholds?.critical_max,
+          warning_min: p?.warning_min ?? seedMod?.thresholds?.warning_min,
+          critical_min: p?.critical_min ?? seedMod?.thresholds?.critical_min,
+          enabled: true,
+        };
+      }
+
+      const status = computeStatus(latestReading, thresholds);
+
       return {
         id: m.id,
         slug: m.plugin_slug,
         label: m.label || seedMod?.label || m.plugin_slug,
         slot: m.slot || p?.target_slot || seedMod?.slot || "A1",
         sensor_chip: p?.sensor_chip || seedMod?.sensor_chip || "",
-        metric_key: (modReadings.length > 0 ? modReadings[modReadings.length - 1].metric_key : p?.metric_key) || seedMod?.metric_key || "",
+        metric_key: actualMetricKey,
         unit: (modReadings.length > 0 ? modReadings[modReadings.length - 1].unit : p?.unit) || seedMod?.unit || "",
         author: p?.author || seedMod?.author || "nodeframe-core",
-        status: (m.status as Status) || seedMod?.status || "good",
+        status,
         latest: latestReading,
-        thresholds: {
-          warn_above: p?.warn_above ?? seedMod?.thresholds?.warn_above,
-          crit_above: p?.crit_above ?? seedMod?.thresholds?.crit_above,
-          warn_below: p?.warn_below ?? seedMod?.thresholds?.warn_below,
-          crit_below: p?.crit_below ?? seedMod?.thresholds?.crit_below,
-        },
+        thresholds,
         series,
         connected_at: m.connected_at || new Date().toISOString(),
       };

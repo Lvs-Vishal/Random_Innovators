@@ -32,19 +32,22 @@ function pad2(n: number): string {
   return n < 10 ? "0" + n : "" + n;
 }
 
-export function fmtClock(d: Date): string {
-  return `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}`;
+export function fmtClock(d?: Date): string {
+  const target = d && typeof d.getUTCHours === "function" ? d : new Date();
+  return `${pad2(target.getUTCHours())}:${pad2(target.getUTCMinutes())}:${pad2(target.getUTCSeconds())}`;
 }
 
 export function fmtClockShort(iso: string): string {
   const d = new Date(iso);
+  if (isNaN(d.getTime())) return "00:00";
   return `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`;
 }
 
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 
-export function fmtDateLabel(d: Date): string {
-  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()} UTC`;
+export function fmtDateLabel(d?: Date): string {
+  const target = d && typeof d.getUTCFullYear === "function" ? d : new Date();
+  return `${MONTHS[target.getUTCMonth()]} ${target.getUTCDate()}, ${target.getUTCFullYear()} UTC`;
 }
 
 export function agoLabel(iso: string, now: Date): string {
@@ -67,11 +70,11 @@ export function agoDays(iso: string, now: Date): string {
 
 /* ============ threshold-based status ============ */
 export function computeStatus(value: number, thresholds?: Module["thresholds"]): Status {
-  if (!thresholds) return "good";
-  if (thresholds.crit_above != null && value >= thresholds.crit_above) return "critical";
-  if (thresholds.crit_below != null && value <= thresholds.crit_below) return "critical";
-  if (thresholds.warn_above != null && value >= thresholds.warn_above) return "warning";
-  if (thresholds.warn_below != null && value <= thresholds.warn_below) return "warning";
+  if (!thresholds || thresholds.enabled === false) return "good";
+  if (thresholds.critical_max != null && value >= thresholds.critical_max) return "critical";
+  if (thresholds.critical_min != null && value <= thresholds.critical_min) return "critical";
+  if (thresholds.warning_max != null && value >= thresholds.warning_max) return "warning";
+  if (thresholds.warning_min != null && value <= thresholds.warning_min) return "warning";
   return "good";
 }
 
@@ -93,12 +96,12 @@ export interface ChartThreshold {
 
 export function thresholdsFor(m: Module): ChartThreshold[] {
   const t = m.thresholds;
-  if (!t) return [];
+  if (!t || t.enabled === false) return [];
   const arr: ChartThreshold[] = [];
-  if (t.warn_above != null) arr.push({ value: t.warn_above, label: "WARN " + t.warn_above, status: "warning" });
-  if (t.crit_above != null) arr.push({ value: t.crit_above, label: "CRIT " + t.crit_above, status: "critical" });
-  if (t.warn_below != null) arr.push({ value: t.warn_below, label: "WARN " + t.warn_below, status: "warning" });
-  if (t.crit_below != null) arr.push({ value: t.crit_below, label: "CRIT " + t.crit_below, status: "critical" });
+  if (t.warning_max != null) arr.push({ value: t.warning_max, label: "WARN " + t.warning_max, status: "warning" });
+  if (t.critical_max != null) arr.push({ value: t.critical_max, label: "CRIT " + t.critical_max, status: "critical" });
+  if (t.warning_min != null) arr.push({ value: t.warning_min, label: "WARN " + t.warning_min, status: "warning" });
+  if (t.critical_min != null) arr.push({ value: t.critical_min, label: "CRIT " + t.critical_min, status: "critical" });
   return arr;
 }
 

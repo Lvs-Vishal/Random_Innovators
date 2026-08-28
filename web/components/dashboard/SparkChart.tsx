@@ -1,6 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { motion } from "framer-motion";
+import { usePrefersReducedMotion } from "./usePrefersReducedMotion";
 import { fmtNumber } from "@/lib/data";
 import { fmtClockShort } from "./utils";
 import type { ChartThreshold } from "./utils";
@@ -42,6 +44,7 @@ export function SparkChart({ points, color, unit, thresholds = [], ariaLabel, he
   const svgRef = useRef<SVGSVGElement>(null);
   const focusIdxRef = useRef(0);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const reduceMotion = usePrefersReducedMotion();
 
   if (points.length === 0) {
     return <div className={`relative w-full ${heightClassName}`} />;
@@ -167,9 +170,42 @@ export function SparkChart({ points, color, unit, thresholds = [], ariaLabel, he
             );
           })}
         </g>
-        <path d={areaPath} fill={color} stroke="none" opacity={0.1} />
-        <path d={linePath} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-        <circle cx={lastX} cy={lastY} r={5} fill={color} stroke="var(--surface)" strokeWidth={2} />
+        {points.length > 1 ? (
+          <>
+            <motion.path
+              d={areaPath}
+              fill={color}
+              stroke="none"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 0.15 }}
+              transition={{ duration: reduceMotion ? 0 : 0.8, ease: "easeOut" }}
+            />
+            <motion.path
+              d={linePath}
+              fill="none"
+              stroke={color}
+              strokeWidth={2.5}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              initial={{ pathLength: 0 }}
+              animate={{ pathLength: 1 }}
+              transition={{ duration: reduceMotion ? 0 : 0.8, ease: "easeOut" }}
+            />
+          </>
+        ) : (
+          <path d={linePath} fill="none" stroke={color} strokeWidth={2.5} strokeLinejoin="round" strokeLinecap="round" />
+        )}
+        <motion.circle
+          cx={lastX}
+          cy={lastY}
+          r={5.5}
+          fill={color}
+          stroke="var(--surface)"
+          strokeWidth={2}
+          initial={{ scale: 0, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={{ duration: reduceMotion ? 0 : 0.3, delay: reduceMotion ? 0 : 0.6, ease: "backOut" }}
+        />
         {hoverIdx != null && (
           <>
             <line x1={hoverX} x2={hoverX} y1={6} y2={VIEW_H - 6} stroke="var(--ink-muted)" strokeWidth={1} />

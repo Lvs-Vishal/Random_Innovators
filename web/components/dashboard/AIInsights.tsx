@@ -166,30 +166,30 @@ export function AIInsights({ modules }: { modules: ModuleRuntime[] }) {
       <div className="mb-3.5 flex flex-wrap items-baseline justify-between gap-3">
         <h2
           id="ai-insights-heading"
-          className="flex items-center gap-2.5 font-display text-[13px] font-extrabold tracking-[0.08em] text-ink uppercase"
+          className="flex items-center gap-2.5 font-display text-[14px] font-extrabold tracking-wider text-ink uppercase"
         >
           AI Insights
           {anomalies.length > 0 && (
-            <span className="ml-1 inline-flex items-center gap-1 rounded-full border border-critical/50 bg-critical/10 px-2 py-0.5 font-mono text-[10px] font-semibold text-critical uppercase tracking-[0.04em]">
+            <span className="ml-1 inline-flex items-center gap-1 rounded border border-critical/50 bg-critical/10 px-2 py-0.5 font-mono text-[10px] font-bold text-critical uppercase tracking-wider">
               ✨ {anomalies.length} anomal{anomalies.length === 1 ? "y" : "ies"}
             </span>
           )}
         </h2>
         <div className="flex items-center gap-3 font-mono text-[12px] text-ink-muted">
-          {sourceLabel && <span>{sourceLabel}</span>}
+          {sourceLabel && <span className="text-teal">{sourceLabel}</span>}
           <button
             type="button"
             onClick={load}
             disabled={loading}
-            className="rounded-[5px] border border-border px-2 py-1 text-[11px] tracking-[0.03em] text-ink-secondary uppercase transition-colors hover:border-border-strong hover:text-ink disabled:opacity-50"
+            className="rounded border border-border px-2.5 py-1 font-mono text-[11px] font-bold tracking-wider text-ink-secondary uppercase transition-colors hover:border-teal hover:text-teal disabled:opacity-50"
           >
             {loading ? "Analyzing…" : "Refresh"}
           </button>
         </div>
       </div>
 
-      <div className="rounded-[10px] border border-border bg-surface px-[18px] py-4">
-        <p className="mb-3.5 text-[12px] leading-[1.5] text-ink-muted">
+      <div className="rounded-lg border border-border bg-surface px-5 py-4 shadow-sm">
+        <p className="mb-3.5 font-mono text-[12px] leading-[1.5] text-ink-muted">
           Generated on-device from live sensor readings by a locally hosted model — nothing leaves the rig. Falls back to a
           rule-based reading automatically if the local model isn&apos;t running.
         </p>
@@ -204,7 +204,7 @@ export function AIInsights({ modules }: { modules: ModuleRuntime[] }) {
         )}
 
         {failed && !loading && (
-          <div className="rounded-[9px] border border-critical/35 bg-critical/8 px-4 py-3.5 text-[12.5px] text-ink-secondary">
+          <div className="rounded border border-critical/40 bg-critical/10 px-4 py-3.5 font-mono text-[12px] text-critical">
             Couldn&apos;t reach the insights API. Try refreshing.
           </div>
         )}
