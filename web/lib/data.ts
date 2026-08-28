@@ -6,7 +6,8 @@
 // are shown honestly as "not installed" — no fabricated community authors,
 // no fabricated install counts anywhere in this file.
 import raw from "./seed-data.json";
-import { supabase } from "./supabase";
+import { collection, getDocs, query, orderBy, limit } from "firebase/firestore";
+import { db } from "./firebase";
 
 export type ThresholdKey = "warn_above" | "crit_above" | "warn_below" | "crit_below";
 export type Status = "good" | "warning" | "critical";
@@ -71,28 +72,23 @@ export interface SeedData {
 export const seed = raw as unknown as SeedData;
 
 export async function fetchLiveSeedData(): Promise<SeedData> {
-  if (!supabase) {
-    console.warn("Supabase credentials missing. Falling back to static seed data.");
+  if (!db) {
+    console.warn("Firebase credentials missing. Falling back to static seed data.");
     return seed;
   }
   
   try {
-    const [pluginsRes, modulesRes, readingsRes, eventsRes] = await Promise.all([
-      supabase.from("plugins").select("*"),
-      supabase.from("modules").select("*"),
-      supabase.from("readings").select("*").order("recorded_at", { ascending: false }).limit(500),
-      supabase.from("events").select("*").order("created_at", { ascending: false }).limit(100),
+    const [pluginsSnap, modulesSnap, readingsSnap, eventsSnap] = await Promise.all([
+      getDocs(collection(db, "plugins")),
+      getDocs(collection(db, "modules")),
+      getDocs(query(collection(db, "readings"), orderBy("recorded_at", "desc"), limit(500))),
+      getDocs(query(collection(db, "events"), orderBy("created_at", "desc"), limit(100))),
     ]);
 
-    if (pluginsRes.error) throw pluginsRes.error;
-    if (modulesRes.error) throw modulesRes.error;
-    if (readingsRes.error) throw readingsRes.error;
-    if (eventsRes.error) throw eventsRes.error;
-
-    const plugins = pluginsRes.data;
-    const modulesData = modulesRes.data;
-    const readings = readingsRes.data;
-    const events = eventsRes.data;
+    const plugins = pluginsSnap.docs.map(d => d.data());
+    const modulesData = modulesSnap.docs.map(d => d.data());
+    const readings = readingsSnap.docs.map(d => d.data());
+    const events = eventsSnap.docs.map(d => d.data());
 
     const marketplace: MarketplacePlugin[] = plugins.map((p: any) => ({
       slug: p.slug,

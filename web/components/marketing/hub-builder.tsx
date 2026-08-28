@@ -2,15 +2,27 @@
 
 import { useState } from "react";
 import { AiWiringGuide } from "./ai-wiring-guide";
-import { supabaseClient } from "@/lib/supabase";
+import { db } from "@/lib/firebase";
+import { collection, getDocs, writeBatch, doc } from "firebase/firestore";
 import { seed } from "@/lib/data";
 
 // ── Sensor catalogue ─────────────────────────────────────────────────────────
 
-export type SensorId = "dht11" | "mq6" | "hcsr04" | "tcs34725" | "mfrc522";
+export type SensorId =
+  | "dht11"
+  | "mq6"
+  | "hcsr04"
+  | "tcs34725"
+  | "mfrc522"
+  | "sound"
+  | "soil"
+  | "flame"
+  | "buzzer"
+  | "ssd1306";
+
 export type BoardId = "devkitv1" | "wroom32u" | "s3mini";
 
-const MAX_SENSORS = 5;
+const MAX_SENSORS = 10;
 
 interface SensorDef {
   id: SensorId;
@@ -18,7 +30,7 @@ interface SensorDef {
   chip: string;
   iface: string;
   description: string;
-  icon: string; // emoji placeholder — keeps zero image deps
+  icon: string;
 }
 
 const SENSORS: SensorDef[] = [
@@ -27,39 +39,79 @@ const SENSORS: SensorDef[] = [
     label: "Temperature & Humidity",
     chip: "DHT11",
     iface: "1-Wire",
-    description: "Measures ambient temperature (0–50°C) and relative humidity (20–80% RH). Single-wire protocol, 1 GPIO.",
+    description: "Measures ambient temp & humidity. Connected to GPIO 4.",
     icon: "🌡️",
+  },
+  {
+    id: "hcsr04",
+    label: "Ultrasonic Proximity",
+    chip: "HC-SR04",
+    iface: "Digital",
+    description: "Measures distance 2–400cm. TRIG: GPIO 16, ECHO: GPIO 17.",
+    icon: "📡",
   },
   {
     id: "mq6",
     label: "LPG / Gas Detector",
     chip: "MQ-6",
     iface: "Analog",
-    description: "Detects LPG, butane, and propane concentrations. Analog output requires ADC1 pin (Wi-Fi compatible).",
+    description: "Detects LPG, butane & propane. AO: GPIO 34 (ADC1, Wi-Fi safe).",
     icon: "💨",
   },
   {
-    id: "hcsr04",
-    label: "Ultrasonic Distance",
-    chip: "HC-SR04",
+    id: "sound",
+    label: "Sound Level Sensor",
+    chip: "ADIY Sound",
+    iface: "Analog",
+    description: "Analog acoustic level detector. AO: GPIO 35 (ADC1, Wi-Fi safe).",
+    icon: "🔊",
+  },
+  {
+    id: "soil",
+    label: "Capacitive Soil Moisture",
+    chip: "Capacitive V1.2",
+    iface: "Analog",
+    description: "Corrosion-resistant moisture probe. AO: GPIO 32 (ADC1).",
+    icon: "🌱",
+  },
+  {
+    id: "flame",
+    label: "Flame Detector",
+    chip: "IR Flame Sensor",
     iface: "Digital",
-    description: "Measures distance 2–400cm with ±3mm accuracy via ultrasonic pulses. Needs TRIG + ECHO (2 GPIOs).",
-    icon: "📡",
+    description: "Infrared fire/flame detection. DO: GPIO 27.",
+    icon: "🔥",
+  },
+  {
+    id: "buzzer",
+    label: "Active Buzzer Module",
+    chip: "Active Buzzer",
+    iface: "Digital Out",
+    description: "Audible alarm indicator. Connected to GPIO 13.",
+    icon: "🔔",
   },
   {
     id: "tcs34725",
     label: "Color / Light Sensor",
     chip: "TCS34725",
     iface: "I2C",
-    description: "Detects RGB color and ambient lux. Shared I2C bus (SDA=21, SCL=22). IR filter for accurate readings.",
+    description: "RGB color & lux sensor. Shared I2C bus (SDA 21, SCL 22).",
     icon: "🎨",
+  },
+  {
+    id: "ssd1306",
+    label: "OLED Display 0.96\"",
+    chip: "SSD1306 128x64",
+    iface: "I2C",
+    description: "Monochrome OLED display. Shared I2C bus (SDA 21, SCL 22).",
+    icon: "🖥️",
   },
   {
     id: "mfrc522",
     label: "RFID Reader",
     chip: "MFRC522",
     iface: "SPI",
-    description: "13.56MHz contactless RFID — reads Mifare Classic, Mifare Ultralight, and NTAG chips via SPI bus.",
+    description: "13.56MHz RFID reader. SPI bus (SCK 18, MISO 19, MOSI 23, SS 5, RST 26).",
     icon: "📶",
   },
 ];
@@ -166,33 +218,41 @@ export function HubBuilder() {
       if (prev.length >= MAX_SENSORS) return prev;
       return [...prev, id];
     });
-    // Collapse guide on any selection change — user must re-generate.
     setShowGuide(false);
   }
 
-  // Map HubBuilder sensor IDs to seed-data plugin slugs
   const SENSOR_TO_SLUG: Record<SensorId, string> = {
     dht11: "temperature",
     mq6: "gas-level",
     hcsr04: "proximity",
     tcs34725: "ambient-light",
     mfrc522: "access-control",
+    sound: "sound-level",
+    soil: "soil-moisture",
+    flame: "flame-detector",
+    buzzer: "buzzer-alarm",
+    ssd1306: "oled-display",
   };
 
   async function handleGenerate() {
     setShowGuide(true);
-    // Scroll to guide after a paint frame.
     requestAnimationFrame(() => {
       document.getElementById("wiring-guide")?.scrollIntoView({ behavior: "smooth", block: "start" });
     });
 
-    // Generate fake data in Supabase if connected
-    if (supabaseClient) {
+    if (db) {
       try {
-        // Clear old readings and events first to prevent Foreign Key errors
-        await supabaseClient.from("readings").delete().gt("id", 0);
-        await supabaseClient.from("events").delete().gt("id", 0);
-        await supabaseClient.from("modules").delete().neq("id", "0");
+        const batch = writeBatch(db);
+
+        const [readingsSnap, eventsSnap, modulesSnap] = await Promise.all([
+          getDocs(collection(db, "readings")),
+          getDocs(collection(db, "events")),
+          getDocs(collection(db, "modules"))
+        ]);
+
+        readingsSnap.docs.forEach((d) => batch.delete(d.ref));
+        eventsSnap.docs.forEach((d) => batch.delete(d.ref));
+        modulesSnap.docs.forEach((d) => batch.delete(d.ref));
         
         const nowMs = Date.now();
         const modulesToInsert = selected.map((sId, index) => {
@@ -209,10 +269,10 @@ export function HubBuilder() {
         });
 
         if (modulesToInsert.length > 0) {
-          await supabaseClient.from("modules").insert(modulesToInsert);
+          modulesToInsert.forEach((mod) => {
+            batch.set(doc(db, "modules", mod.id), mod);
+          });
 
-          // Generate readings with required metric_key and unit
-          const readingsToInsert: any[] = [];
           for (const mod of modulesToInsert) {
             let baseValue = 50;
             let metricKey = "value";
@@ -234,9 +294,14 @@ export function HubBuilder() {
               baseValue = 80;
               metricKey = "distance_cm";
               unit = "cm";
+            } else if (mod.plugin_slug === "sound-level") {
+              baseValue = 65;
+              metricKey = "sound_level";
+              unit = "dB";
             }
 
-            readingsToInsert.push({
+            const readingId = `reading-${mod.id}-${Date.now()}`;
+            batch.set(doc(db, "readings", readingId), {
               module_id: mod.id,
               metric_key: metricKey,
               value: baseValue,
@@ -244,10 +309,10 @@ export function HubBuilder() {
               recorded_at: new Date().toISOString(),
             });
           }
-          await supabaseClient.from("readings").insert(readingsToInsert);
+          await batch.commit();
         }
       } catch (err) {
-        console.warn("Failed to push hub builder config to Supabase", err);
+        console.warn("Failed to push hub builder config to Firebase", err);
       }
     }
   }
@@ -255,7 +320,6 @@ export function HubBuilder() {
   return (
     <section id="hub-builder" className="border-y border-border bg-surface/40">
       <div className="mx-auto max-w-6xl px-5 py-20 sm:px-8 sm:py-28">
-        {/* Header */}
         <div className="mb-12 max-w-2xl">
           <p className="mb-3 font-mono text-xs uppercase tracking-widest text-copper">
             {"// Hub Builder"}
@@ -264,8 +328,8 @@ export function HubBuilder() {
             Design your tailor-made hub.
           </h2>
           <p className="mt-3 text-ink-secondary">
-            Pick your base board and snap in up to {MAX_SENSORS} sensors. Get exact GPIO wiring instructions — no strapping
-            pins, no conflicts.
+            Pick your base board and snap in your sensors. Get exact ESP32 GPIO wiring instructions — no strapping
+            pins, no pin conflicts.
           </p>
         </div>
 

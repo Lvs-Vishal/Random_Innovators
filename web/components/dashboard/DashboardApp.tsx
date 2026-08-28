@@ -13,7 +13,8 @@ import { StatTile } from "./StatTile";
 import { TopBar } from "./TopBar";
 import { usePrefersReducedMotion } from "./usePrefersReducedMotion";
 import { buildMergedLog, overallStatus } from "./utils";
-import { supabaseClient } from "@/lib/supabase";
+import { db } from "@/lib/firebase";
+import { setDoc, doc, collection, deleteDoc, getDocs, query, where, writeBatch } from "firebase/firestore";
 import type { LogItem, ModuleRuntime } from "./utils";
 
 // ── Virtual clock tick ──────────────────────────────────────────────────────
@@ -148,25 +149,16 @@ export function DashboardApp({ initialData }: { initialData: SeedData }) {
   const uptimeValue =
     loadedAt == null ? uptimeLabel(liveData.core.uptime_hours) : `${uptimeDays}d ${uptimeHrs}h`;
 
-  // ── Supabase Real-time Connection Status ───────────────────────────────────
-  const [dbStatus, setDbStatus] = useState<"connected" | "offline">(supabaseClient ? "connected" : "offline");
+  // ── Firebase Connection Status ───────────────────────────────────────────
+  const [dbStatus, setDbStatus] = useState<"connected" | "offline">(db ? "connected" : "offline");
 
   useEffect(() => {
-    if (!supabaseClient) {
+    if (!db) {
       setDbStatus("offline");
       return;
     }
-    const channel = supabaseClient.channel("system-ping");
-    channel.subscribe((status) => {
-      if (status === "SUBSCRIBED") {
-        setDbStatus("connected");
-      } else if (status === "CLOSED" || status === "CHANNEL_ERROR") {
-        setDbStatus("offline");
-      }
-    });
-    return () => {
-      supabaseClient?.removeChannel(channel);
-    };
+    // Firebase handles connection state transparently.
+    setDbStatus("connected");
   }, []);
 
   // ── Plugin install/uninstall handler ───────────────────────────────────────
@@ -189,29 +181,27 @@ export function DashboardApp({ initialData }: { initialData: SeedData }) {
     ]);
 
     // Push to database
-    if (supabaseClient) {
+    if (db) {
       const modId = `mod-${plugin.slug}-${Date.now()}`;
-      supabaseClient
-        .from("modules")
-        .insert({
-          id: modId,
-          plugin_slug: plugin.slug,
-          label: plugin.name,
-          slot: plugin.target_slot || "B2",
-          status: "good",
-          connected_at: new Date().toISOString(),
-        })
-        .then(() => {
-          if (plugin.metric_key) {
-            supabaseClient.from("readings").insert({
-              module_id: modId,
-              metric_key: plugin.metric_key,
-              value: 0,
-              unit: plugin.unit || "",
-              recorded_at: new Date().toISOString(),
-            }).then();
-          }
-        });
+      setDoc(doc(db, "modules", modId), {
+        id: modId,
+        plugin_slug: plugin.slug,
+        label: plugin.name,
+        slot: plugin.target_slot || "B2",
+        status: "good",
+        connected_at: new Date().toISOString(),
+      }).then(() => {
+        if (plugin.metric_key) {
+          const readingId = `reading-${modId}-${Date.now()}`;
+          setDoc(doc(db, "readings", readingId), {
+            module_id: modId,
+            metric_key: plugin.metric_key,
+            value: 0,
+            unit: plugin.unit || "",
+            recorded_at: new Date().toISOString(),
+          }).catch(console.error);
+        }
+      }).catch(console.error);
     }
   }
 
@@ -234,25 +224,23 @@ export function DashboardApp({ initialData }: { initialData: SeedData }) {
     ]);
 
     // Delete from database
-    if (supabaseClient) {
-      supabaseClient
-        .from("modules")
-        .select("id")
-        .eq("plugin_slug", plugin.slug)
-        .then(({ data }) => {
-          if (data && data.length > 0) {
-            const ids = data.map((m) => m.id);
-            supabaseClient
-              .from("readings")
-              .delete()
-              .in("module_id", ids)
-              .then(() => {
-                supabaseClient.from("modules").delete().eq("plugin_slug", plugin.slug).then();
-              });
-          } else {
-            supabaseClient.from("modules").delete().eq("plugin_slug", plugin.slug).then();
-          }
-        });
+    if (db) {
+      const q = query(collection(db, "modules"), where("plugin_slug", "==", plugin.slug));
+      getDocs(q).then((snapshot) => {
+        if (!snapshot.empty) {
+          const batch = writeBatch(db);
+          const ids = snapshot.docs.map((d) => d.data().id);
+          
+          snapshot.docs.forEach((d) => batch.delete(d.ref));
+          
+          // Also delete associated readings
+          const readingsQ = query(collection(db, "readings"), where("module_id", "in", ids));
+          getDocs(readingsQ).then((readingsSnap) => {
+            readingsSnap.docs.forEach((rDoc) => batch.delete(rDoc.ref));
+            batch.commit().catch(console.error);
+          }).catch(console.error);
+        }
+      }).catch(console.error);
     }
   }
 

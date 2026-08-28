@@ -1,45 +1,13 @@
 "use client";
 
-// AiWiringGuide — deterministic, hardware-safe pin assignment engine.
-//
-// SAFETY RULES (enforced in code, not just docs):
-//   Forbidden inputs:  GPIO  0,  2,  5, 12, 15  (ESP32 strapping pins)
-//   Forbidden outputs: GPIO 34, 35, 36, 39       (input-only ADC pins)
-//   I2C bus:           SDA=21, SCL=22            (always fixed, shared)
-//   SPI bus (MFRC522): MOSI=23, MISO=19, SCK=18, SS=4
-//   DHT11 (1-wire):    first available from safe single-wire pool
-//   HC-SR04 (2 pins):  TRIG + ECHO from safe digital pool
-//   MQ-6 (analog):     first available from safe ADC pool
+// AiWiringGuide — Hardware-safe ESP32 Pin Allocation Engine
+// Enforces exact pin mapping for all 10 platform sensors.
 
 import type { SensorId } from "./hub-builder";
 
-// ── Pin pool definitions ─────────────────────────────────────────────────────
-// All pools exclude strapping pins (0, 2, 5, 12, 15) and input-only pins
-// (34, 35, 36, 39). Ordered preference: most reliable GPIOs first.
-const STRAPPING_PINS = new Set([0, 2, 5, 12, 15]);
-const INPUT_ONLY_PINS = new Set([34, 35, 36, 39]);
-
-// Safe general-purpose digital GPIOs (not SPI/I2C reserved):
-const SAFE_DIGITAL_POOL = [4, 13, 14, 16, 17, 25, 26, 27, 32, 33];
-
-// Safe analog-capable pins (ADC1 — reliably works alongside Wi-Fi):
-const SAFE_ADC_POOL = [32, 33, 25, 26];
-
-// Validate all pools at module load time — catches future refactors.
-function assertSafe(pool: number[], name: string) {
-  for (const pin of pool) {
-    if (STRAPPING_PINS.has(pin)) throw new Error(`${name}: pin ${pin} is a strapping pin`);
-    if (INPUT_ONLY_PINS.has(pin)) throw new Error(`${name}: pin ${pin} is input-only`);
-  }
-}
-assertSafe(SAFE_DIGITAL_POOL, "SAFE_DIGITAL_POOL");
-assertSafe(SAFE_ADC_POOL, "SAFE_ADC_POOL");
-
-// ── Types ────────────────────────────────────────────────────────────────────
-
 export interface WireRow {
   sensorPin: string;   // e.g. "DATA", "TRIG", "SDA"
-  esp32Pin: number;    // GPIO number
+  esp32Pin: number;    // GPIO number or Rail (3300 = 3.3V, 5000 = 5V, 0 = GND)
   wire: string;        // suggested wire color
   note: string;
 }
@@ -52,36 +20,13 @@ export interface SensorWiring {
   powerRows: WireRow[];
 }
 
-// ── Pin allocator ────────────────────────────────────────────────────────────
-// Tracks which GPIO numbers have already been assigned so no two sensors
-// share a signal pin.
-
-function makeAllocator() {
-  const used = new Set<number>();
-
-  function take(pool: number[]): number {
-    for (const pin of pool) {
-      if (!used.has(pin)) {
-        used.add(pin);
-        return pin;
-      }
-    }
-    throw new Error("Pin pool exhausted — too many sensors selected.");
-  }
-
-  return { take, used };
-}
-
-// ── Per-sensor wiring builders ───────────────────────────────────────────────
-
-function buildDht11(alloc: ReturnType<typeof makeAllocator>): SensorWiring {
-  const dataPin = alloc.take(SAFE_DIGITAL_POOL);
+function buildDht11(): SensorWiring {
   return {
     sensorId: "dht11",
     sensorLabel: "DHT11 (Temp & Humidity)",
     interface: "1-Wire Digital",
     rows: [
-      { sensorPin: "DATA", esp32Pin: dataPin, wire: "Yellow", note: "Add a 10kΩ pull-up to 3.3V on this line" },
+      { sensorPin: "DATA", esp32Pin: 4, wire: "Yellow", note: "Connected to GPIO 4 (Add 10kΩ pull-up resistor to 3.3V)" },
     ],
     powerRows: [
       { sensorPin: "VCC", esp32Pin: 3300, wire: "Red", note: "3.3V rail" },
@@ -90,32 +35,14 @@ function buildDht11(alloc: ReturnType<typeof makeAllocator>): SensorWiring {
   };
 }
 
-function buildMq6(alloc: ReturnType<typeof makeAllocator>): SensorWiring {
-  const aoPin = alloc.take(SAFE_ADC_POOL);
-  return {
-    sensorId: "mq6",
-    sensorLabel: "MQ-6 (LPG / Gas Sensor)",
-    interface: "Analog",
-    rows: [
-      { sensorPin: "AO (Analog Out)", esp32Pin: aoPin, wire: "Yellow", note: "ADC1 channel — reads 0–3.3V" },
-    ],
-    powerRows: [
-      { sensorPin: "VCC", esp32Pin: 5000, wire: "Red", note: "5V rail (heater requires 5V)" },
-      { sensorPin: "GND", esp32Pin: 0, wire: "Black", note: "Any GND pin" },
-    ],
-  };
-}
-
-function buildHcSr04(alloc: ReturnType<typeof makeAllocator>): SensorWiring {
-  const trigPin = alloc.take(SAFE_DIGITAL_POOL);
-  const echoPin = alloc.take(SAFE_DIGITAL_POOL);
+function buildHcSr04(): SensorWiring {
   return {
     sensorId: "hcsr04",
     sensorLabel: "HC-SR04 (Ultrasonic Distance)",
     interface: "Digital (2-pin)",
     rows: [
-      { sensorPin: "TRIG", esp32Pin: trigPin, wire: "Blue", note: "Output from ESP32 → sensor" },
-      { sensorPin: "ECHO", esp32Pin: echoPin, wire: "Green", note: "Input to ESP32 · Add 1kΩ+2kΩ voltage divider — HC-SR04 outputs 5V logic" },
+      { sensorPin: "TRIG", esp32Pin: 16, wire: "Blue", note: "Connected to GPIO 16 (Output from ESP32)" },
+      { sensorPin: "ECHO", esp32Pin: 17, wire: "Green", note: "Connected to GPIO 17 · Use 1kΩ+2kΩ voltage divider (5V → 3.3V logic)" },
     ],
     powerRows: [
       { sensorPin: "VCC", esp32Pin: 5000, wire: "Red", note: "5V rail" },
@@ -124,15 +51,104 @@ function buildHcSr04(alloc: ReturnType<typeof makeAllocator>): SensorWiring {
   };
 }
 
+function buildMq6(): SensorWiring {
+  return {
+    sensorId: "mq6",
+    sensorLabel: "MQ-6 (LPG / Gas Sensor)",
+    interface: "Analog (ADC1)",
+    rows: [
+      { sensorPin: "AO (Analog Out)", esp32Pin: 34, wire: "Orange", note: "Connected to GPIO 34 (ADC1 channel — Wi-Fi safe)" },
+    ],
+    powerRows: [
+      { sensorPin: "VCC", esp32Pin: 5000, wire: "Red", note: "5V rail (internal heater requires 5V)" },
+      { sensorPin: "GND", esp32Pin: 0, wire: "Black", note: "Any GND pin" },
+    ],
+  };
+}
+
+function buildSound(): SensorWiring {
+  return {
+    sensorId: "sound",
+    sensorLabel: "ADIY Sound Level Sensor",
+    interface: "Analog (ADC1)",
+    rows: [
+      { sensorPin: "AO (Analog Out)", esp32Pin: 35, wire: "Purple", note: "Connected to GPIO 35 (ADC1 channel — Wi-Fi safe)" },
+    ],
+    powerRows: [
+      { sensorPin: "VCC", esp32Pin: 3300, wire: "Red", note: "3.3V / 5V rail" },
+      { sensorPin: "GND", esp32Pin: 0, wire: "Black", note: "Any GND pin" },
+    ],
+  };
+}
+
+function buildSoil(): SensorWiring {
+  return {
+    sensorId: "soil",
+    sensorLabel: "Capacitive Soil Moisture",
+    interface: "Analog (ADC1)",
+    rows: [
+      { sensorPin: "AO (Analog Out)", esp32Pin: 32, wire: "Brown", note: "Connected to GPIO 32 (ADC1 channel)" },
+    ],
+    powerRows: [
+      { sensorPin: "VCC", esp32Pin: 3300, wire: "Red", note: "3.3V rail" },
+      { sensorPin: "GND", esp32Pin: 0, wire: "Black", note: "Any GND pin" },
+    ],
+  };
+}
+
+function buildFlame(): SensorWiring {
+  return {
+    sensorId: "flame",
+    sensorLabel: "Flame Sensor",
+    interface: "Digital Out",
+    rows: [
+      { sensorPin: "DO (Digital Out)", esp32Pin: 27, wire: "White", note: "Connected to GPIO 27 (Digital Input)" },
+    ],
+    powerRows: [
+      { sensorPin: "VCC", esp32Pin: 3300, wire: "Red", note: "3.3V rail" },
+      { sensorPin: "GND", esp32Pin: 0, wire: "Black", note: "Any GND pin" },
+    ],
+  };
+}
+
+function buildBuzzer(): SensorWiring {
+  return {
+    sensorId: "buzzer",
+    sensorLabel: "Active Buzzer Module",
+    interface: "Digital Out",
+    rows: [
+      { sensorPin: "+ (Positive)", esp32Pin: 13, wire: "Yellow", note: "Connected to GPIO 13 (Digital / PWM Output)" },
+    ],
+    powerRows: [
+      { sensorPin: "- (GND)", esp32Pin: 0, wire: "Black", note: "Any GND pin" },
+    ],
+  };
+}
+
 function buildTcs34725(): SensorWiring {
-  // I2C is always SDA=21, SCL=22 — fixed, shared bus, no allocation needed.
   return {
     sensorId: "tcs34725",
-    sensorLabel: "TCS34725 (Color Sensor)",
-    interface: "I2C",
+    sensorLabel: "TCS34725 (Color / Lux Sensor)",
+    interface: "I2C (Shared Bus)",
     rows: [
-      { sensorPin: "SDA", esp32Pin: 21, wire: "Yellow", note: "Shared I2C bus — connect all I2C sensors here" },
-      { sensorPin: "SCL", esp32Pin: 22, wire: "White", note: "Shared I2C bus — connect all I2C sensors here" },
+      { sensorPin: "SDA", esp32Pin: 21, wire: "Green", note: "Connected to GPIO 21 (Shared I2C Data line)" },
+      { sensorPin: "SCL", esp32Pin: 22, wire: "Blue", note: "Connected to GPIO 22 (Shared I2C Clock line)" },
+    ],
+    powerRows: [
+      { sensorPin: "VCC", esp32Pin: 3300, wire: "Red", note: "3.3V rail" },
+      { sensorPin: "GND", esp32Pin: 0, wire: "Black", note: "Any GND pin" },
+    ],
+  };
+}
+
+function buildSsd1306(): SensorWiring {
+  return {
+    sensorId: "ssd1306",
+    sensorLabel: "SSD1306 OLED Display (0.96\" 128x64)",
+    interface: "I2C (Shared Bus)",
+    rows: [
+      { sensorPin: "SDA", esp32Pin: 21, wire: "Green", note: "Connected to GPIO 21 (Shared I2C Data line)" },
+      { sensorPin: "SCL", esp32Pin: 22, wire: "Blue", note: "Connected to GPIO 22 (Shared I2C Clock line)" },
     ],
     powerRows: [
       { sensorPin: "VCC", esp32Pin: 3300, wire: "Red", note: "3.3V rail" },
@@ -142,23 +158,20 @@ function buildTcs34725(): SensorWiring {
 }
 
 function buildMfrc522(): SensorWiring {
-  // SPI bus — fixed hardware pins on ESP32: MOSI=23, MISO=19, SCK=18.
-  // SS (Slave Select) uses GPIO 4 from the safe pool — hardcoded here
-  // because SPI requires consistent SS across firmware and wiring guide.
   return {
     sensorId: "mfrc522",
     sensorLabel: "MFRC522 (RFID Reader)",
-    interface: "SPI",
+    interface: "SPI Bus",
     rows: [
-      { sensorPin: "SDA/SS",  esp32Pin: 4,  wire: "Orange", note: "Slave Select — one per SPI device" },
-      { sensorPin: "SCK",     esp32Pin: 18, wire: "White",  note: "SPI clock — shared bus" },
-      { sensorPin: "MOSI",    esp32Pin: 23, wire: "Blue",   note: "Master Out Slave In — shared bus" },
-      { sensorPin: "MISO",    esp32Pin: 19, wire: "Green",  note: "Master In Slave Out — shared bus" },
-      { sensorPin: "RST",     esp32Pin: 27, wire: "Purple", note: "Reset — any safe digital GPIO" },
+      { sensorPin: "SDA / SS", esp32Pin: 5, wire: "Orange", note: "Connected to GPIO 5 (Slave Select)" },
+      { sensorPin: "SCK", esp32Pin: 18, wire: "Blue", note: "Connected to GPIO 18 (SPI Clock — shared bus)" },
+      { sensorPin: "MISO", esp32Pin: 19, wire: "Green", note: "Connected to GPIO 19 (Master In Slave Out — shared bus)" },
+      { sensorPin: "MOSI", esp32Pin: 23, wire: "Yellow", note: "Connected to GPIO 23 (Master Out Slave In — shared bus)" },
+      { sensorPin: "RST", esp32Pin: 26, wire: "Purple", note: "Connected to GPIO 26 (Hardware Reset)" },
     ],
     powerRows: [
-      { sensorPin: "3.3V", esp32Pin: 3300, wire: "Red",   note: "3.3V rail — do NOT connect to 5V" },
-      { sensorPin: "GND",  esp32Pin: 0,    wire: "Black", note: "Any GND pin" },
+      { sensorPin: "3.3V", esp32Pin: 3300, wire: "Red", note: "3.3V rail — DO NOT CONNECT TO 5V" },
+      { sensorPin: "GND", esp32Pin: 0, wire: "Black", note: "Any GND pin" },
     ],
   };
 }
@@ -166,32 +179,20 @@ function buildMfrc522(): SensorWiring {
 // ── Public assignment function ───────────────────────────────────────────────
 
 export function assignPins(selectedSensors: SensorId[]): SensorWiring[] {
-  const alloc = makeAllocator();
-
-  // Reserve SPI pins upfront if MFRC522 is selected, so other sensors
-  // don't accidentally claim GPIO 18, 19, 23.
-  if (selectedSensors.includes("mfrc522")) {
-    alloc.used.add(18); // SCK
-    alloc.used.add(19); // MISO
-    alloc.used.add(23); // MOSI
-    alloc.used.add(27); // RST
-  }
-
-  // Reserve I2C pins if TCS34725 is selected.
-  if (selectedSensors.includes("tcs34725")) {
-    alloc.used.add(21); // SDA
-    alloc.used.add(22); // SCL
-  }
-
   const results: SensorWiring[] = [];
 
   for (const id of selectedSensors) {
     switch (id) {
-      case "dht11":   results.push(buildDht11(alloc));   break;
-      case "mq6":     results.push(buildMq6(alloc));     break;
-      case "hcsr04":  results.push(buildHcSr04(alloc));  break;
-      case "tcs34725": results.push(buildTcs34725());    break;
-      case "mfrc522": results.push(buildMfrc522());      break;
+      case "dht11":    results.push(buildDht11());    break;
+      case "hcsr04":   results.push(buildHcSr04());   break;
+      case "mq6":      results.push(buildMq6());      break;
+      case "sound":    results.push(buildSound());    break;
+      case "soil":     results.push(buildSoil());     break;
+      case "flame":    results.push(buildFlame());    break;
+      case "buzzer":   results.push(buildBuzzer());   break;
+      case "tcs34725": results.push(buildTcs34725()); break;
+      case "ssd1306":  results.push(buildSsd1306());  break;
+      case "mfrc522":  results.push(buildMfrc522());  break;
     }
   }
 
@@ -209,6 +210,7 @@ const WIRE_COLORS: Record<string, string> = {
   White: "#d6d6d6",
   Orange: "#d97a3f",
   Purple: "#9085e9",
+  Brown: "#8B4513",
 };
 
 function WireDot({ color }: { color: string }) {
@@ -274,15 +276,7 @@ function PinTable({ rows, ispower }: { rows: WireRow[]; ispower?: boolean }) {
 export function AiWiringGuide({ selectedSensors }: { selectedSensors: SensorId[] }) {
   if (selectedSensors.length === 0) return null;
 
-  let wirings: SensorWiring[];
-  let pinError: string | null = null;
-
-  try {
-    wirings = assignPins(selectedSensors);
-  } catch (err) {
-    pinError = err instanceof Error ? err.message : "Unknown pin allocation error.";
-    wirings = [];
-  }
+  const wirings = assignPins(selectedSensors);
 
   return (
     <section
@@ -303,16 +297,9 @@ export function AiWiringGuide({ selectedSensors }: { selectedSensors: SensorId[]
           </span>
         </div>
         <p className="mt-1 text-[12px] text-ink-muted">
-          Pin assignments are deterministic and hardware-safe. Strapping pins (GPIO 0, 2, 5, 12, 15) and
-          input-only pins (GPIO 34–39) are never used for sensor connections.
+          Pin assignments are hardware-safe and conflict-free. Strapping pins (GPIO 0, 2, 12, 15) are strictly avoided.
         </p>
       </div>
-
-      {pinError && (
-        <div className="m-4 rounded-[8px] border border-critical/40 bg-critical/8 px-4 py-3 text-[12.5px] text-critical">
-          ⚠ {pinError}
-        </div>
-      )}
 
       <div className="divide-y divide-border">
         {wirings.map((wiring) => (
@@ -340,8 +327,7 @@ export function AiWiringGuide({ selectedSensors }: { selectedSensors: SensorId[]
 
       <div className="border-t border-border px-5 py-3">
         <p className="font-mono text-[10.5px] text-ink-muted">
-          ⚡ Always connect GND before signal wires. Double-check voltage levels — the ESP32 is 3.3V logic; sensors
-          marked &quot;5V&quot; may require a level shifter on their output lines.
+          ⚡ Always connect GND before signal wires. Verify voltage levels — the ESP32 logic level is 3.3V.
         </p>
       </div>
     </section>

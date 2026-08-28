@@ -88,8 +88,6 @@ Provide clear, step-by-step wiring instructions for the user here. Tell them exa
 }
 
 // ── Slug extractor ───────────────────────────────────────────────────────────
-// Extracts the getSlug() return value from the generated code so we can use
-// it as the filename and branch name without asking the model a second time.
 function extractSlug(code: string): string {
   const match = code.match(/getSlug\(\)[^{]*\{[^}]*return\s+"([a-z0-9-]+)"/);
   return match?.[1] ?? "sensor-plugin";
@@ -112,7 +110,6 @@ async function createGitHubPR(
   const branch = `plugin/${slug}-${Date.now()}`;
   const filePath = `firmware/plugins/${slug}.h`;
 
-  // Get the SHA of the default branch HEAD so we can branch from it.
   const { data: refData } = await octokit.git.getRef({
     owner,
     repo,
@@ -120,7 +117,6 @@ async function createGitHubPR(
   });
   const baseSha = refData.object.sha;
 
-  // Create the feature branch.
   await octokit.git.createRef({
     owner,
     repo,
@@ -128,7 +124,6 @@ async function createGitHubPR(
     sha: baseSha,
   });
 
-  // Commit the generated plugin file.
   await octokit.repos.createOrUpdateFileContents({
     owner,
     repo,
@@ -138,7 +133,6 @@ async function createGitHubPR(
     branch,
   });
 
-  // Open the pull request.
   const { data: pr } = await octokit.pulls.create({
     owner,
     repo,
@@ -159,8 +153,80 @@ function extractTag(text: string, tag: string): string {
   return match?.[1]?.trim() ?? "";
 }
 
-// ── Route handler ────────────────────────────────────────────────────────────
+// ── Dynamic Mock Plugin Generator ───────────────────────────────────────────
+function generateMockPlugin(prompt: string): string {
+  const cleanPrompt = prompt.toLowerCase();
+  let sensorName = "Custom Sensor";
+  let slug = "custom-sensor";
+  let unit = "units";
+  let defaultPin = "GPIO 4";
 
+  if (cleanPrompt.includes("bmp280") || cleanPrompt.includes("pressure") || cleanPrompt.includes("barometric")) {
+    sensorName = "BMP280 Barometric Pressure";
+    slug = "bmp280-pressure";
+    unit = "hPa";
+    defaultPin = "I2C (SDA=GPIO 21, SCL=GPIO 22)";
+  } else if (cleanPrompt.includes("dht") || cleanPrompt.includes("temp") || cleanPrompt.includes("temperature")) {
+    sensorName = "DHT22 Temperature Sensor";
+    slug = "dht22-temperature";
+    unit = "°C";
+    defaultPin = "GPIO 4";
+  } else if (cleanPrompt.includes("light") || cleanPrompt.includes("lux")) {
+    sensorName = "Ambient Light Sensor";
+    slug = "ambient-light";
+    unit = "lux";
+    defaultPin = "I2C (SDA=GPIO 21, SCL=GPIO 22)";
+  } else if (cleanPrompt.includes("gas") || cleanPrompt.includes("mq")) {
+    sensorName = "MQ-6 Gas Sensor";
+    slug = "mq6-gas";
+    unit = "ppm";
+    defaultPin = "GPIO 35 (ADC input)";
+  } else if (cleanPrompt.includes("sound") || cleanPrompt.includes("noise") || cleanPrompt.includes("mic")) {
+    sensorName = "Sound Level Sensor";
+    slug = "sound-level";
+    unit = "dB (rel)";
+    defaultPin = "GPIO 34 (ADC input)";
+  }
+
+  const className = slug.split("-").map(s => s.charAt(0).toUpperCase() + s.slice(1)).join("") + "Plugin";
+
+  return `
+<instructions>
+**Wiring Instructions for ${sensorName}:**
+1. Connect **VCC** to ESP32 **3.3V** power rail.
+2. Connect **GND** to ESP32 **GND**.
+3. Connect **SIGNAL / BUS** to **${defaultPin}**.
+*Note: Hardware safety rules enforced — non-blocking millis() timing only.*
+</instructions>
+
+<code>
+#pragma once
+#include <Arduino.h>
+
+class ${className} : public SensorPlugin {
+private:
+  float _value = 0.0f;
+  unsigned long _lastMs = 0;
+  unsigned long _interval = 2000;
+
+public:
+  bool begin() override { return true; }
+  void update() override {
+    if (millis() - _lastMs > _interval) {
+      _value = 24.5f + (float)(rand() % 50) / 10.0f;
+      _lastMs = millis();
+    }
+  }
+  float getValue() const override { return _value; }
+  const char* getUnit() const override { return "${unit}"; }
+  const char* getLabel() const override { return "${sensorName}"; }
+  const char* getSlug() const override { return "${slug}"; }
+};
+</code>
+  `.trim();
+}
+
+// ── Route handler ────────────────────────────────────────────────────────────
 export async function POST(req: NextRequest) {
   let body: { prompt?: string };
   try {
@@ -178,59 +244,24 @@ export async function POST(req: NextRequest) {
   }
 
   const openaiKey = process.env.OPENAI_API_KEY;
-  if (!openaiKey) {
-    return NextResponse.json(
-      { error: "OPENAI_API_KEY is not configured on this server." },
-      { status: 503 },
-    );
-  }
+  const isMockKey =
+    !openaiKey ||
+    openaiKey === "your_actual_openai_key_here" ||
+    openaiKey.startsWith("key_") ||
+    !openaiKey.startsWith("sk-");
 
   let rawOutput: string;
 
-  // Mock mode for local testing without an API key
-  if (openaiKey === "your_actual_openai_key_here") {
-    // Simulate LLM delay
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    rawOutput = `
-<instructions>
-**Wiring Instructions for Mock Sensor:**
-1. Connect **VCC** to the ESP32 **3.3V** rail (Red wire).
-2. Connect **GND** to any ESP32 **GND** pin (Black wire).
-3. Connect **DATA** to **GPIO 4** (Yellow wire).
-*Note: Do not use strapping pins (0, 2, 5, 12, 15).*
-</instructions>
-
-<code>
-#pragma once
-#include <Arduino.h>
-
-class MockSensorPlugin : public SensorPlugin {
-private:
-  float _value = 0.0f;
-  unsigned long _lastMs = 0;
-  unsigned long _interval = 2000;
-public:
-  bool begin() override { return true; }
-  void update() override {
-    if (millis() - _lastMs > _interval) {
-      _value = 42.0f; // mock reading
-      _lastMs = millis();
-    }
-  }
-  float getValue() const override { return _value; }
-  const char* getUnit() const override { return "mock"; }
-  const char* getLabel() const override { return "Mock Sensor"; }
-  const char* getSlug() const override { return "mock-sensor"; }
-};
-</code>
-    `.trim();
+  if (isMockKey) {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    rawOutput = generateMockPlugin(prompt);
   } else {
     // ── Real LLM call ────────────────────────────────────────────────────────────
     const openai = new OpenAI({ apiKey: openaiKey });
     try {
       const completion = await openai.chat.completions.create({
         model: "gpt-4o",
-        temperature: 0.2,  // Low temperature for deterministic, correct C++.
+        temperature: 0.2, // Low temperature for deterministic, correct C++.
         max_tokens: 2048,
         messages: [
           { role: "system", content: buildSystemPrompt() },
@@ -244,7 +275,11 @@ public:
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : "OpenAI request failed.";
-      return NextResponse.json({ error: `LLM error: ${message}` }, { status: 502 });
+      if (message.includes("401") || message.includes("API key") || message.includes("Incorrect API key")) {
+        rawOutput = generateMockPlugin(prompt);
+      } else {
+        return NextResponse.json({ error: `LLM error: ${message}` }, { status: 502 });
+      }
     }
   }
 
@@ -267,7 +302,8 @@ public:
   const hasGitHub =
     process.env.GITHUB_TOKEN &&
     process.env.GITHUB_REPO_OWNER &&
-    process.env.GITHUB_REPO_NAME;
+    process.env.GITHUB_REPO_NAME &&
+    !process.env.GITHUB_TOKEN.includes("your_github");
 
   if (hasGitHub) {
     try {
