@@ -115,10 +115,23 @@ export async function fetchLiveSeedData(): Promise<SeedData> {
       
       const targetMetricKey = p?.metric_key || seedMod?.metric_key || "";
 
+      // The ESP32 sends different metric keys (e.g. humidity instead of temperature)
+      // and doesn't send a timestamp. We accept all readings and assign a synthetic timestamp.
       const modReadings = readings
-        .filter((r: any) => r.module_id === m.id && (!targetMetricKey || r.metric_key === targetMetricKey))
+        .filter((r: any) => r.module_id === m.id)
         .slice(0, 30)
         .reverse();
+
+      const nowTime = Date.now();
+      modReadings.forEach((r: any, idx: number) => {
+        if (!r.recorded_at) {
+          // space out missing timestamps by 5 seconds so the chart renders properly
+          r.recorded_at = new Date(nowTime - (modReadings.length - 1 - idx) * 5000).toISOString();
+        } else if (r.recorded_at && typeof r.recorded_at.toDate === 'function') {
+          // convert Firestore Timestamp to ISO string
+          r.recorded_at = r.recorded_at.toDate().toISOString();
+        }
+      });
 
       const latestReading =
         modReadings.length > 0
@@ -139,8 +152,8 @@ export async function fetchLiveSeedData(): Promise<SeedData> {
         label: m.label || seedMod?.label || m.plugin_slug,
         slot: m.slot || p?.target_slot || seedMod?.slot || "A1",
         sensor_chip: p?.sensor_chip || seedMod?.sensor_chip || "",
-        metric_key: p?.metric_key || seedMod?.metric_key || "",
-        unit: p?.unit || seedMod?.unit || "",
+        metric_key: (modReadings.length > 0 ? modReadings[modReadings.length - 1].metric_key : p?.metric_key) || seedMod?.metric_key || "",
+        unit: (modReadings.length > 0 ? modReadings[modReadings.length - 1].unit : p?.unit) || seedMod?.unit || "",
         author: p?.author || seedMod?.author || "nodeframe-core",
         status: (m.status as Status) || seedMod?.status || "good",
         latest: latestReading,
@@ -180,7 +193,7 @@ export async function fetchLiveSeedData(): Promise<SeedData> {
       marketplace,
     };
   } catch (err) {
-    console.warn("Failed to fetch live Supabase data, falling back to static seed.", err);
+    console.warn("Failed to fetch live Firebase data, falling back to static seed.", err);
     return seed;
   }
 }
